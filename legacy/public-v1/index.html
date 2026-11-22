@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>蓝色大肥鱼 · 多人深海吞噬</title>
+  <meta name="description" content="蓝色大肥鱼：一款深海吞噬游戏。跟随鼠标游动，点击冲刺，吞下小鱼，躲开巨型鱼。">
+  <meta name="theme-color" content="#021322">
+  <meta property="og:title" content="蓝色大肥鱼">
+  <meta property="og:description" content="吞下更小的鱼，长成深海里最大的那一尾。">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="/fish.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <canvas id="ocean" aria-label="深海游戏画面"></canvas>
+  <div id="vignette" aria-hidden="true"></div>
+
+  <header id="topbar" class="hide">
+    <a class="brand" href="/" id="brandHome" aria-label="蓝色大肥鱼">
+      <img src="/fish.svg" alt="" width="26" height="26">
+      <span>蓝色大肥鱼</span>
+    </a>
+    <div id="netpill" class="netpill" title="网络状态">
+      <span class="netdot"></span>
+      <span id="nettext">连接中</span>
+    </div>
+  </header>
+
+  <aside id="hud" class="hud glass hide" aria-label="我的状态">
+    <div class="hud-avatar">
+      <img src="/fish.svg" alt="蓝色大肥鱼">
+      <span id="levelBadge" class="level-badge">Lv.1</span>
+    </div>
+    <div class="hud-main">
+      <div class="hud-row">
+        <strong id="playerName">深海访客</strong>
+      </div>
+      <div class="level-line">
+        <b id="levelText">Lv.1</b>
+        <span>等级</span>
+      </div>
+      <div class="stamina-wrap" title="冲刺能量">
+        <div id="staminaBar" class="stamina-bar"></div>
+        <span>冲刺能量</span>
+      </div>
+    </div>
+  </aside>
+
+  <aside id="board" class="board glass hide" aria-label="深海排行">
+    <div class="board-head">
+      <h2>深海排行</h2>
+      <span id="humanCount">1 位玩家</span>
+    </div>
+    <ol id="rankList"></ol>
+    <div class="board-foot"><span class="live-dot"></span>本局实时战况</div>
+  </aside>
+
+  <div id="feed" class="feed hide" aria-live="polite"></div>
+
+  <div id="bossWarning" class="boss-warning hide" aria-live="polite">
+    <i aria-hidden="true"></i>
+    <b>巨型鱼</b>
+    <span id="bossTime">追猎中</span>
+  </div>
+
+  <div id="miniWrap" class="mini glass hide">
+    <canvas id="minimap" width="188" height="138"></canvas>
+    <div class="mini-label">海 域</div>
+  </div>
+
+  <div id="joystick" class="joystick hide" aria-label="移动摇杆">
+    <div id="joystickKnob" class="joystick-knob"></div>
+  </div>
+
+  <button id="dashBtn" class="dash-btn hide" type="button" aria-label="冲刺">
+    <b>冲刺</b>
+    <span id="dashCost">32</span>
+  </button>
+
+  <div id="hint" class="hint hide">
+    <span class="hint-mouse" aria-hidden="true"></span>
+    移动鼠标游动 · 短促点击冲刺 · 等级更高就能直接吞噬
+  </div>
+
+  <div id="tools" class="tools hide">
+    <button id="soundBtn" class="icon-btn" type="button" title="声音" aria-label="切换声音">♪</button>
+    <button id="helpBtn" class="icon-btn" type="button" title="玩法" aria-label="查看玩法">?</button>
+    <button id="exitBtn" class="icon-btn wide" type="button" title="离开海洋">离开</button>
+  </div>
+
+  <section id="menu" class="menu">
+    <div class="menu-ambient" aria-hidden="true">
+      <span class="bubble b1"></span><span class="bubble b2"></span><span class="bubble b3"></span>
+      <span class="bubble b4"></span><span class="bubble b5"></span><span class="bubble b6"></span>
+    </div>
+    <div class="menu-inner">
+      <div class="menu-copy">
+        <div class="eyebrow"><span></span> 深海吞噬</div>
+        <h1 class="title">蓝色<span>大肥鱼</span></h1>
+        <p class="tagline">吞下更小的鱼，长成深海里最大的那一尾。</p>
+
+        <div class="start-card glass">
+          <label for="nameInput">给自己起个鱼名</label>
+          <div class="name-row">
+            <input id="nameInput" maxlength="12" autocomplete="nickname" spellcheck="false" placeholder="无名小鱼" value="">
+            <button id="startBtn" class="start-btn" type="button">
+              <span>进入海洋</span>
+              <i aria-hidden="true">→</i>
+            </button>
+          </div>
+          <div id="menuStatus" class="menu-status">点击进入，和玩家一起下潜</div>
+        </div>
+
+        <div class="how">
+          <div class="tip"><span class="key">移动</span><p>鱼嘴尖朝向鼠标</p></div>
+          <div class="tip"><span class="key">点击</span><p>短促点击冲刺</p></div>
+          <div class="tip"><span class="key">吞噬</span><p>等级更高就能吃掉对方</p></div>
+        </div>
+        <div class="menu-foot">同一片海最多 32 人</div>
+      </div>
+
+      <div class="hero" aria-hidden="true">
+        <div class="hero-ring"></div>
+        <div class="hero-glow"></div>
+        <img src="/fish.svg" alt="" class="hero-fish">
+        <div class="hero-chip chip-a"><b>Lv.30</b><span>深海巨物</span></div>
+        <div class="hero-chip chip-b"><b>Lv.1</b><span>初始等级</span></div>
+        <div class="hero-chip chip-c"><i></i><span>联机</span></div>
+      </div>
+    </div>
+    <div class="menu-bottom">巨型鱼会不时闯入 · 被碰到就会被吃掉</div>
+  </section>
+
+  <section id="death" class="death hide" aria-live="assertive">
+    <div class="death-card glass">
+      <div class="death-kicker">深海法则</div>
+      <h2><span id="deathKiller">一条大鱼</span> 吃掉了你</h2>
+      <p id="deathDetail">1-3 级不掉级，4-9 级掉 1 级，10 级掉 2 级。躲开等级更高的鱼。</p>
+      <div class="respawn"><span id="respawnNum">3</span><small>秒后重生</small></div>
+      <div class="death-bar"><i id="respawnBar"></i></div>
+    </div>
+  </section>
+
+  <section id="helpModal" class="modal hide" aria-modal="true" role="dialog" aria-labelledby="helpTitle">
+    <div class="modal-card glass">
+      <button id="helpClose" class="modal-close" type="button" aria-label="关闭">×</button>
+      <div class="eyebrow"><span></span> 生存手册</div>
+      <h2 id="helpTitle">怎么在深海里活下来</h2>
+      <div class="rule-grid">
+        <div class="rule">
+          <b>01 · 游动</b>
+          <p>原图面朝左；朝右时左右镜像。上下移动不重新翻转，保留上一次左右镜像状态，再按对应方向旋转 90°；转向带有平滑滚动。手机端会自动在左下角显示半透明摇杆，拖动摇杆移动。</p>
+        </div>
+        <div class="rule">
+          <b>02 · 冲刺</b>
+          <p>短促点击鼠标会向前冲刺，消耗 32 点能量。按住不放不算点击，也不会冲刺。手机端右下角有独立的冲刺按钮。</p>
+        </div>
+        <div class="rule">
+          <b>03 · 只有一个等级</b>
+          <p>吃发光浮游生物和金色珍珠成长，累计约 15 秒的食物量升 1 级；吃掉一条鱼额外获得「被吃鱼的等级 × 0.1」级进度。最高 30 级，等级越高体型越大，但最大速度只会慢一点点。头顶只显示等级。</p>
+        </div>
+        <div class="rule">
+          <b>04 · 接触吞噬</b>
+          <p>没有攻击键。等级更高的鱼碰到你时，会直接把你吞掉。两个相同等级的鱼相撞，随机有一方会被吃掉。</p>
+        </div>
+        <div class="rule">
+          <b>05 · 巨型鱼追猎</b>
+          <p>巨型鱼按在线人数出现：5 人以内约 15 秒一条，20 人约 8 秒，20 人以上约 4 秒，所有间隔上下浮动 3 秒；同时最多 ceil(在线人数/5) 条。每条追最近的鱼，追 5-10 秒换目标；附近很近处出现鱼时立刻改追。同一条猎物最多追 15 秒，超时就放弃换目标；没有别的鱼可换时这条巨型鱼离开。</p>
+        </div>
+        <div class="rule">
+          <b>06 · 复活</b>
+          <p>被吃掉后 3.3 秒重生，并获得短暂出生保护。等级掉落规则：1-3 级不掉级，4-9 级掉 1 级，10 级掉 2 级。所有鱼都是玩家，没有普通 NPC。</p>
+        </div>
+        <div class="rule">
+          <b>07 · 鱼名唯一</b>
+          <p>同一片海里不能重名，重名会无法进入。换一个鱼名再下潜。</p>
+        </div>
+      </div>
+      <div class="formula">每吃约 15 秒食物 = +1 级 · 吃鱼 = 被吃鱼等级 ×0.1 级 · 每 5 人在线 = 1 条巨型鱼</div>
+      <button id="helpOk" class="start-btn" type="button"><span>知道了</span><i>→</i></button>
+    </div>
+  </section>
+
+  <div id="toast" class="toast" aria-live="polite"></div>
+
+  <div id="fatal" class="fatal hide">
+    <div class="fatal-card glass">
+      <h2>深海暂时连不上</h2>
+      <p id="fatalText">请检查网络后重试。</p>
+      <button id="retryBtn" class="start-btn" type="button"><span>重新连接</span><i>→</i></button>
+    </div>
+  </div>
+
+  <script type="module" src="/game.js"></script>
+</body>
+</html>

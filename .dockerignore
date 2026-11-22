@@ -1,0 +1,8 @@
+node_modules
+npm-debug.log
+.wrangler
+.env
+shots
+legacy
+test-*.mjs
+live-*.mjs

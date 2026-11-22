@@ -1,0 +1,26 @@
+name = "bluefish"
+main = "src/worker.js"
+compatibility_date = "2025-11-01"
+account_id = "4fc5c705656a27ca828bf3cbd920fc64"
+workers_dev = true
+
+routes = [
+  { pattern = "bluefish.greenac.top", custom_domain = true }
+]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/ws", "/api/*"]
+
+[observability]
+enabled = true
+
+[[durable_objects.bindings]]
+name = "OCEAN"
+class_name = "Ocean"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Ocean"]
