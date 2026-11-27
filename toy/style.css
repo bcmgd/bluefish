@@ -1653,3 +1653,63 @@ body.toy-mode #menuStatus { margin-top: 2px; }
 #hud.faded, #board.faded, #miniWrap.faded, #feed.faded {
   opacity: 0.26;
 }
+
+/* ---------------- 解锁清单 ---------------- */
+
+.skin-entry-dot.play {
+  background: radial-gradient(circle at 35% 30%, #ffd9a2, #ff9f4d);
+  box-shadow: 0 0 10px rgba(255, 170, 90, 0.55);
+}
+
+.unlock-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 4px 0 18px;
+}
+
+.unlock-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(8, 30, 50, 0.55);
+}
+
+.unlock-row.done {
+  border-color: rgba(138, 255, 199, 0.4);
+  background: rgba(16, 54, 42, 0.45);
+}
+
+.unlock-mark {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.unlock-row.done .unlock-mark {
+  color: #0b2b1f;
+  border-color: rgba(138, 255, 199, 0.7);
+  background: #8affc7;
+}
+
+.unlock-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.unlock-body b { font-size: 13px; color: var(--ink); font-weight: 700; }
+.unlock-body span { font-size: 11px; color: var(--muted); }
+
+.unlock-row .mini-btn { flex: 0 0 auto; }

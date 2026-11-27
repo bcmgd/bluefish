@@ -95,6 +95,7 @@
   </div>
 
   <div id="tools" class="tools hide">
+    <button id="shotBtn" class="icon-btn" type="button" title="战绩截图" aria-label="生成战绩图片">📷</button>
     <button id="soundBtn" class="icon-btn" type="button" title="声音" aria-label="切换声音">♪</button>
     <button id="helpBtn" class="icon-btn" type="button" title="玩法" aria-label="查看玩法">?</button>
     <button id="exitBtn" class="icon-btn wide" type="button" title="离开海洋">离开</button>
@@ -138,6 +139,12 @@
           <span class="skin-entry-dot" aria-hidden="true"></span>
           <b>皮肤</b>
           <i>更换外观 →</i>
+        </button>
+
+        <button id="demoBtn" class="skin-entry" type="button">
+          <span class="skin-entry-dot play" aria-hidden="true"></span>
+          <b>演示视频</b>
+          <i>看看怎么玩 →</i>
         </button>
 
         <div class="menu-foot">同一片海最多 32 人</div>
@@ -223,10 +230,30 @@
         <button id="followRecheck" class="mini-btn" type="button">重新检测</button>
       </div>
       <h2 id="followTitle">拟人版皮肤</h2>
-      <p id="followText" class="follow-text">检测到您未关注UP主@绿色的AC</p>
-      <p id="followHint" class="follow-hint">关注后点「重新检测」，通过后会永久解锁，之后换皮肤不再检测。</p>
+      <p id="followText" class="follow-text">解锁需要完成两件事</p>
+
+      <div class="unlock-list">
+        <div class="unlock-row" id="unlockFollowRow">
+          <span class="unlock-mark" id="unlockFollowMark">·</span>
+          <div class="unlock-body">
+            <b>关注 UP主 @绿色的AC</b>
+            <span id="unlockFollowNote">检测中…</span>
+          </div>
+          <button id="followGo" class="mini-btn" type="button">去关注</button>
+        </div>
+        <div class="unlock-row" id="unlockLikeRow">
+          <span class="unlock-mark" id="unlockLikeMark">·</span>
+          <div class="unlock-body">
+            <b>点赞演示视频</b>
+            <span id="unlockLikeNote">检测中…</span>
+          </div>
+          <button id="likeBtn" class="mini-btn" type="button">去点赞</button>
+        </div>
+      </div>
+
+      <p id="followHint" class="follow-hint">两项都完成后点「重新检测」，通过后永久解锁，之后换皮肤不再检测。</p>
       <div class="follow-actions">
-        <button id="followGo" class="start-btn" type="button"><span>去关注</span><i>→</i></button>
+        <button id="followDone" class="start-btn" type="button"><span>两项都完成了</span><i>→</i></button>
       </div>
     </div>
   </section>

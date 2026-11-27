@@ -243,6 +243,8 @@ const SKIN_FRAME_MS = 120;            // 一帧 120ms
 const SKIN_KEY = 'bluefish_skin';
 const SKIN_UNLOCK_KEY = 'bluefish_skin_unlocked';
 const HUMAN_AUTHOR_MID = '3493293134448747';
+const DEMO_BVID = 'BV17P1xzvEZH';
+const DEMO_URL = `https://www.bilibili.com/video/${DEMO_BVID}/`;
 const HUMAN_AUTHOR_NAME = '绿色的AC';
 
 const SKINS = [
@@ -498,92 +500,82 @@ async function unlockHumanSkin(opts = {}) {
   renderSkinList();
 }
 
+function setUnlockRow(which, state, note) {
+  const row = which === 'follow' ? $('unlockFollowRow') : $('unlockLikeRow');
+  const mark = which === 'follow' ? $('unlockFollowMark') : $('unlockLikeMark');
+  const noteEl = which === 'follow' ? $('unlockFollowNote') : $('unlockLikeNote');
+  const done = state === 'yes';
+  row.classList.toggle('done', done);
+  if (state === 'yes') mark.textContent = '✓';
+  else if (state === 'no') mark.textContent = '!';
+  else mark.textContent = '…';
+  if (noteEl) noteEl.textContent = note;
+}
+
+function setUnlockBadge(text, kind) {
+  const el = $('followState');
+  el.textContent = text;
+  el.className = `follow-state ${kind}`;
+}
+
 function openFollowModal(stage) {
   $('followTitle').textContent = `${skinDisplayName(skinById('human'))}皮肤`;
   $('followModal').classList.remove('hide');
-  if (stage === 'auto') { runFollowCheck(); return; }
-  updateFollowModal(stage || 'checking');
+  if (stage === 'auto') { runUnlockCheck(); return; }
+  if (stage === 'checking') { setUnlockBadge('正在检测…', 'checking'); return; }
 }
 
-function updateFollowModal(stage) {
-  const stateEl = $('followState');
-  const textEl = $('followText');
-  const hintEl = $('followHint');
-  const goBtn = $('followGo');
-  const reBtn = $('followRecheck');
+async function runUnlockCheck() {
+  setUnlockBadge('正在检测…', 'checking');
+  setUnlockRow('follow', 'checking', '检测中…');
+  setUnlockRow('like', 'checking', '检测中…');
+  $('followHint').textContent = '正在核对关注和点赞状态…';
 
-  if (stage === 'checking') {
-    stateEl.textContent = '正在检测…';
-    stateEl.className = 'follow-state checking';
-    textEl.textContent = `正在检查你是否关注了 UP主@${HUMAN_AUTHOR_NAME}`;
-    hintEl.textContent = '检测只需一秒。';
-    goBtn.disabled = true;
-    reBtn.disabled = true;
-    return;
-  }
-  if (stage === 'not-following') {
-    stateEl.textContent = '未关注';
-    stateEl.className = 'follow-state bad';
-    textEl.textContent = `检测到您未关注UP主@${HUMAN_AUTHOR_NAME}`;
-    hintEl.textContent = '关注后点「重新检测」，通过后会永久解锁，之后换皮肤不再检测。';
-    goBtn.disabled = false;
-    reBtn.disabled = false;
-    return;
-  }
-  if (stage === 'following') {
-    stateEl.textContent = '已关注';
-    stateEl.className = 'follow-state good';
-    textEl.textContent = `已关注 UP主@${HUMAN_AUTHOR_NAME}，拟人版皮肤已解锁`;
-    hintEl.textContent = '以后两个皮肤可以随意切换，不再检测。';
-    goBtn.disabled = true;
-    reBtn.disabled = true;
-    return;
-  }
-  if (stage === 'unsupported') {
-    stateEl.textContent = '无法检测';
-    stateEl.className = 'follow-state bad';
-    textEl.textContent = '当前环境不支持关注检测，请从 B站 App 或 B站 网页版打开本 Toy';
-    hintEl.textContent = '外部浏览器无法读取关注状态。';
-    goBtn.disabled = false;
-    reBtn.disabled = true;
-    return;
-  }
-  if (stage === 'author') {
-    stateEl.textContent = '作者本人';
-    stateEl.className = 'follow-state good';
-    textEl.textContent = `已识别为 UP主@${HUMAN_AUTHOR_NAME} 本人，直接开放`;
-    hintEl.textContent = '作者不需要关注自己，拟人版已解锁。';
-    goBtn.disabled = true;
-    reBtn.disabled = true;
-    return;
-  }
-  // unavailable
-  stateEl.textContent = '没查成';
-  stateEl.className = 'follow-state checking';
-  textEl.textContent = '暂时查不到关注状态，请稍后再试';
-  hintEl.textContent = '网络或登录态异常时会出现这种情况。';
-  goBtn.disabled = false;
-  reBtn.disabled = false;
-}
+  const [follow, like] = await Promise.all([checkFollowCondition(), checkLikeCondition()]);
 
-async function runFollowCheck() {
-  updateFollowModal('checking');
-  // 作者本人：不查关注，直接开放。
-  if (await isAuthorAccount()) {
+  setUnlockRow('follow',
+    follow,
+    follow === 'yes' ? '已关注' : follow === 'no' ? `还没关注 @${HUMAN_AUTHOR_NAME}` : '没查成，请稍后再试');
+  setUnlockRow('like',
+    like,
+    like === 'yes' ? '已点赞演示视频' : like === 'no' ? '还没点赞演示视频' : '没查成，请稍后再试');
+
+  if (follow === 'yes' && like === 'yes') {
     await unlockHumanSkin({ silent: true });
-    updateFollowModal('author');
+    setUnlockBadge('已解锁', 'good');
+    $('followHint').textContent = '两项都已完成，皮肤永久解锁，以后换皮肤不再检测。';
+    showToast(`已解锁${skinDisplayName(skinById('human'))}皮肤`, true);
     return true;
   }
-  const state = await checkFollowState();
-  if (state === 'following') {
-    await unlockHumanSkin();
-    updateFollowModal('following');
-    return true;
+
+  if (follow === 'unknown' && like === 'unknown') {
+    setUnlockBadge('无法检测', 'bad');
+    $('followHint').textContent = '当前环境读不到关注/点赞状态，请从 B站 App 或 B站 网页版打开本 Toy。';
+  } else {
+    setUnlockBadge('还差一步', 'bad');
+    $('followHint').textContent = '两项都完成后点「两项都完成了」，通过后永久解锁。';
   }
-  if (state === 'not-following') updateFollowModal('not-following');
-  else if (state === 'unsupported') updateFollowModal('unsupported');
-  else updateFollowModal('unavailable');
   return false;
+}
+
+async function checkFollowCondition() {
+  const state = await checkFollowState();
+  if (state === 'following') return 'yes';
+  if (state === 'not-following') return 'no';
+  return 'unknown';
+}
+
+async function checkLikeCondition() {
+  if (!window.toy || typeof toy.getVideoUserActions !== 'function') return 'unknown';
+  if (!(await toySupports('getVideoUserActions'))) return 'unknown';
+  try {
+    const res = await toy.getVideoUserActions({ videos: [{ bvid: DEMO_BVID }] });
+    const item = res && Array.isArray(res.items) ? res.items[0] : null;
+    if (!item || item.status !== 'ok') return 'unknown';
+    return item.liked ? 'yes' : 'no';
+  } catch (_) {
+    return 'unknown';
+  }
 }
 
 function openAuthorSpace() {
@@ -595,6 +587,16 @@ function openAuthorSpace() {
     return;
   }
   try { window.open(url, '_blank'); } catch (_) { /* ignore */ }
+}
+
+function openDemoVideo() {
+  if (window.toy && typeof toy.navigate === 'function') {
+    Promise.resolve()
+      .then(() => toy.navigate({ type: 'video', id: DEMO_BVID }))
+      .catch(() => { try { window.open(DEMO_URL, '_blank'); } catch (_) { /* ignore */ } });
+    return;
+  }
+  try { window.open(DEMO_URL, '_blank'); } catch (_) { /* ignore */ }
 }
 
 /* ---------------- 皮肤面板 ---------------- */
@@ -3338,6 +3340,220 @@ function setupFullscreen() {
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* 战绩截图                                                            */
+/* ------------------------------------------------------------------ */
+
+const CARD_W = 1080;
+const CARD_H = 1440;
+const CARD_FONT = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif';
+let cardQrCache = null;
+let cardQrTried = false;
+
+async function toySupports(name) {
+  if (!window.toy || typeof toy.isSupport !== 'function') return false;
+  try { return !!(await toy.isSupport(name)); } catch (_) { return false; }
+}
+
+function cardRoundRect(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+
+async function cardQrImage() {
+  if (cardQrTried) return cardQrCache;
+  cardQrTried = true;
+  if (!(await toySupports('getQrCode'))) return null;
+  try {
+    const res = await toy.getQrCode({ size: 260 });
+    const raw = res && (res.base64 || res.url);
+    if (!raw) return null;
+    const img = await loadImage(raw);
+    cardQrCache = img;
+    return img;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cardDateText() {
+  const d = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}.${p2(d.getMonth() + 1)}.${p2(d.getDate())}`;
+}
+
+/* 画一张 1080×1440 的战绩图 */
+async function buildShareCard() {
+  const cv = document.createElement('canvas');
+  cv.width = CARD_W;
+  cv.height = CARD_H;
+  const g = cv.getContext('2d');
+  const level = Math.max(1, Math.round(S.pred.level || 1));
+  const nickname = (S.name || (S.toyProfile && S.toyProfile.nickname) || '一条鱼').slice(0, 16);
+
+  // 背景
+  const bg = g.createLinearGradient(0, 0, 0, CARD_H);
+  bg.addColorStop(0, '#031a2f');
+  bg.addColorStop(0.42, '#062a4b');
+  bg.addColorStop(1, '#010912');
+  g.fillStyle = bg;
+  g.fillRect(0, 0, CARD_W, CARD_H);
+
+  // 中央海光
+  const glow = g.createRadialGradient(CARD_W / 2, 470, 30, CARD_W / 2, 470, CARD_W * 0.72);
+  glow.addColorStop(0, 'rgba(96, 180, 255, 0.36)');
+  glow.addColorStop(0.45, 'rgba(60, 130, 230, 0.14)');
+  glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  g.fillStyle = glow;
+  g.fillRect(0, 0, CARD_W, CARD_H);
+
+  // 气泡
+  for (let i = 0; i < 26; i++) {
+    const bx = ((i * 397) % CARD_W);
+    const by = 260 + ((i * 541) % (CARD_H - 420));
+    const br = 6 + (i % 5) * 7;
+    g.fillStyle = `rgba(160, 226, 255, ${0.05 + (i % 4) * 0.02})`;
+    g.beginPath();
+    g.arc(bx, by, br, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // 边框
+  g.strokeStyle = 'rgba(126, 184, 255, 0.30)';
+  g.lineWidth = 3;
+  cardRoundRect(g, 30, 30, CARD_W - 60, CARD_H - 60, 42);
+  g.stroke();
+
+  g.textAlign = 'center';
+
+  // 顶部小字
+  g.fillStyle = 'rgba(150, 205, 255, 0.78)';
+  g.font = `600 34px ${CARD_FONT}`;
+  g.fillText('深 海 吞 噬 · B站 Toy', CARD_W / 2, 132);
+
+  // 标题
+  g.fillStyle = 'rgba(236, 248, 255, 0.98)';
+  g.font = `800 82px ${CARD_FONT}`;
+  g.fillText('蓝色大肥鱼', CARD_W / 2, 232);
+
+  // 鱼
+  const fishW = 520;
+  const fishCX = CARD_W / 2;
+  const fishCY = 500;
+
+  // 鱼下面先铺一层柔光，深蓝鱼在深蓝背景上才看得清
+  const spot = g.createRadialGradient(fishCX, fishCY, 40, fishCX, fishCY, 390);
+  spot.addColorStop(0, 'rgba(168, 224, 255, 0.34)');
+  spot.addColorStop(0.55, 'rgba(120, 190, 255, 0.14)');
+  spot.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  g.fillStyle = spot;
+  g.beginPath();
+  g.ellipse(fishCX, fishCY, 390, 300, 0, 0, Math.PI * 2);
+  g.fill();
+
+  g.save();
+  g.shadowColor = 'rgba(150, 215, 255, 0.75)';
+  g.shadowBlur = 70;
+  if (currentSkinId() === 'human' && skinImages.get('human')) {
+    const img = skinImages.get('human').swim[0];
+    if (img) {
+      const h = fishW * (img.height / img.width);
+      g.drawImage(img, fishCX - fishW / 2, fishCY - h / 2, fishW, h);
+    }
+  } else {
+    const base = tinted('#9dc0ff');
+    if (base) g.drawImage(base, fishCX - fishW / 2, fishCY - fishW / 2, fishW, fishW);
+  }
+  g.restore();
+
+  // 主文案
+  g.fillStyle = 'rgba(214, 236, 255, 0.92)';
+  g.font = `600 64px ${CARD_FONT}`;
+  g.fillText('我在《蓝色大肥鱼》', CARD_W / 2, 880);
+
+  g.save();
+  g.shadowColor = 'rgba(95, 229, 255, 0.7)';
+  g.shadowBlur = 46;
+  g.fillStyle = '#d9f4ff';
+  g.font = `800 148px ${CARD_FONT}`;
+  g.fillText(`玩到了 Lv.${level}`, CARD_W / 2, 1050);
+  g.restore();
+
+  // 昵称
+  g.fillStyle = 'rgba(170, 205, 235, 0.85)';
+  g.font = `600 44px ${CARD_FONT}`;
+  g.fillText(`${nickname} · 体型 ${Math.round(S.pred.size || 0)}`, CARD_W / 2, 1140);
+
+  // 二维码
+  const qr = await cardQrImage();
+  if (qr) {
+    const qs = 236;
+    const qx = (CARD_W - qs) / 2;
+    const qy = 1192;
+    g.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    cardRoundRect(g, qx - 14, qy - 14, qs + 28, qs + 28, 20);
+    g.fill();
+    g.drawImage(qr, qx, qy, qs, qs);
+    g.fillStyle = 'rgba(150, 200, 240, 0.75)';
+    g.font = `600 30px ${CARD_FONT}`;
+    g.fillText('扫码一起下潜', CARD_W / 2, qy + qs + 46);
+  }
+
+  // 底部日期
+  g.fillStyle = 'rgba(120, 165, 205, 0.6)';
+  g.font = `500 28px ${CARD_FONT}`;
+  g.fillText(cardDateText(), CARD_W / 2, CARD_H - 52);
+
+  return cv;
+}
+
+function downloadCard(dataUrl, filename) {
+  try {
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = filename;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function captureShareCard() {
+  const btn = $('shotBtn');
+  if (btn) btn.disabled = true;
+  try {
+    showToast('正在生成战绩图…', false);
+    const cv = await buildShareCard();
+    const dataUrl = cv.toDataURL('image/png');
+    const level = Math.max(1, Math.round(S.pred.level || 1));
+    const filename = `bluefish-Lv${level}.png`;
+
+    if (await toySupports('saveImageToAlbum')) {
+      // App 内：直接进相册（base64 上限 5MB，1080×1440 PNG 通常 1-2MB）
+      await toy.saveImageToAlbum({ base64Data: dataUrl, hintMsg: '保存你的战绩图到相册' });
+      showToast(`已保存到相册 · Lv.${level}`, true);
+    } else if (downloadCard(dataUrl, filename)) {
+      showToast(`已生成图片，开始下载 · Lv.${level}`, true);
+    } else {
+      showToast('当前环境无法保存图片', true);
+    }
+  } catch (err) {
+    const msg = err && err.message ? String(err.message).replace(/^\[ToySDK\]\s*/, '') : '未知错误';
+    showToast(`生成失败：${msg}`, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function setupUI() {
   if (window.toy) document.body.classList.add('toy-mode');
   const stored = localStorage.getItem('bluefish_name');
@@ -3379,9 +3595,17 @@ function setupUI() {
     if (e.target === $('followModal')) closeFollowModal();
   });
   $('followGo').addEventListener('click', openAuthorSpace);
-  $('followRecheck').addEventListener('click', () => { runFollowCheck(); });
+  $('followRecheck').addEventListener('click', () => { runUnlockCheck(); });
+  $('followDone').addEventListener('click', () => { runUnlockCheck(); });
+  $('likeBtn').addEventListener('click', () => {
+    openDemoVideo();
+    $('followHint').textContent = '点完赞后回来点「两项都完成了」重新检测。';
+  });
+  $('demoBtn').addEventListener('click', openDemoVideo);
 
   $('soundBtn').addEventListener('click', toggleSound);
+
+  $('shotBtn').addEventListener('click', captureShareCard);
 
   $('exitBtn').addEventListener('click', leaveGame);
   $('brandHome').addEventListener('click', (e) => {
