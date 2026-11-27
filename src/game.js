@@ -6,7 +6,7 @@
  * 所有玩家都必须通过 B站 Toy 账号校验后签发的入场票据才能进入对局。
  */
 
-const WORLD = { w: 3000, h: 2200 };
+const WORLD = { w: 3600, h: 2600 };
 
 const CFG = {
   maxHumans: 32,
@@ -26,7 +26,13 @@ const CFG = {
   invulnMs: 3000,
   bossSize: 160,
   bossSpeed: 255,
+  riceTarget: 5,
+  riceBonus: 0.2,
 };
+
+/* 挂机保护：多久没真的游动就警告 / 踢下线（可用环境变量调短，方便测试）。 */
+const AFK_WARN_MS = Math.max(3, Number(process.env.AFK_WARN_SEC || 60)) * 1000;
+const AFK_KICK_MS = Math.max(AFK_WARN_MS + 2000, Number(process.env.AFK_KICK_SEC || 120) * 1000);
 
 const PLAYER_COLOR = '#4d6bfe';
 
@@ -58,7 +64,8 @@ function sweptTouch(ax, ay, ax2, ay2, bx, by, bx2, by2, radius) {
 }
 
 function sizeForLevel(level) {
-  return 22 + level * 3.6;
+  // 大小鱼体型差距比之前略小：30 级从 130 降到约 121。
+  return 22 + level * 3.3;
 }
 
 function speedFor(level) {
@@ -109,22 +116,91 @@ export class Game {
 
   initWorld() {
     this.foods = [];
-    for (let i = 0; i < 185; i++) this.foods.push(this.makeFood(0));
-    for (let i = 0; i < 8; i++) this.foods.push(this.makeFood(1));
+    this.foodCells = [new Set(), new Set(), new Set()];
+    // 地图扩大约 44%，食物密度保持不变。
+    for (let i = 0; i < 265; i++) this.foods.push(this.makeFood(0));
+    for (let i = 0; i < 11; i++) this.foods.push(this.makeFood(1));
+    // 稀有食物「白饭」：地图上同时保持约 10 个。
+    for (let i = 0; i < CFG.riceTarget; i++) this.foods.push(this.makeFood(2));
   }
 
   makeFood(type) {
-    const isPearl = type === 1;
-    return {
+    const t = type === 1 || type === 2 ? type : 0;
+    const isPearl = t === 1;
+    const isRice = t === 2;
+    const f = {
       id: this.nextFoodId++,
-      x: rand(70, WORLD.w - 70),
-      y: rand(70, WORLD.h - 70),
-      type: isPearl ? 1 : 0,
-      r: isPearl ? 8 : rand(2.6, 6.2),
+      x: 0,
+      y: 0,
+      type: t,
+      r: isRice ? 13 : isPearl ? 8 : rand(2.6, 6.2),
       active: true,
       respawnAt: 0,
       phase: Math.random() * Math.PI * 2,
     };
+    this.placeFood(f);
+    return f;
+  }
+
+  /*
+   * 食物分布：按类型分网格，一格最多放一个，格内随机抖动。
+   * 这样任意小区域都不会堆上一大片；稀有食物网格更稀，铺得更开。
+   */
+  foodGrid(type) {
+    if (type === 2) return { cols: 3, rows: 2, edge: 160 };
+    if (type === 1) return { cols: 6, rows: 5, edge: 110 };
+    return { cols: 19, rows: 15, edge: 80 };
+  }
+
+  placeFood(f, tries) {
+    const grid = this.foodGrid(f.type);
+    if (!this.foodCells) this.foodCells = [new Set(), new Set(), new Set()];
+    const used = this.foodCells[f.type];
+    if (f.cell != null) { used.delete(f.cell); f.cell = null; }
+
+    const total = grid.cols * grid.rows;
+    const free = [];
+    for (let i = 0; i < total; i++) if (!used.has(i)) free.push(i);
+    if (free.length) {
+      const cell = free[Math.floor(Math.random() * free.length)];
+      used.add(cell);
+      f.cell = cell;
+      const cw = (WORLD.w - grid.edge * 2) / grid.cols;
+      const ch = (WORLD.h - grid.edge * 2) / grid.rows;
+      const cx = grid.edge + (cell % grid.cols) * cw;
+      const cy = grid.edge + Math.floor(cell / grid.cols) * ch;
+      f.x = cx + cw * rand(0.22, 0.78);
+      f.y = cy + ch * rand(0.22, 0.78);
+      f.phase = Math.random() * Math.PI * 2;
+      return;
+    }
+    // 网格满了（理论上不会）：退化成「离最近食物最远」的采样。
+    this.placeFoodFallback(f, tries);
+  }
+
+  placeFoodFallback(f, tries) {
+    const isRice = f.type === 2;
+    const isPearl = f.type === 1;
+    const edge = isRice ? 140 : 80;
+    const minGap = isRice ? 560 : isPearl ? 320 : 62;
+    const attempt = tries || (isRice ? 220 : isPearl ? 160 : 30);
+    let best = null;
+    let bestGap = -1;
+    for (let i = 0; i < attempt; i++) {
+      const x = rand(edge, WORLD.w - edge);
+      const y = rand(edge, WORLD.h - edge);
+      let nearest = Infinity;
+      for (const o of this.foods) {
+        if (o === f || !o.active) continue;
+        const d = Math.sqrt(dist2(x, y, o.x, o.y));
+        if (d < nearest) nearest = d;
+      }
+      if (nearest > bestGap) { bestGap = nearest; best = { x, y }; }
+      if (nearest > minGap * 1.6) break;
+    }
+    f.x = best ? best.x : rand(edge, WORLD.w - edge);
+    f.y = best ? best.y : rand(edge, WORLD.h - edge);
+    f.phase = Math.random() * Math.PI * 2;
   }
 
   /* ------------------------------------------------------------------ */
@@ -215,6 +291,9 @@ export class Game {
       deathX: null,
       deathY: null,
       accountId: opts.accountId || null,
+      skin: 'deepseek',
+      lastActAt: now,
+      afkWarned: false,
       ready: !this.requireTicket,
       expiredAt: opts.expiredAt || 0,
       nextStateAt: 0,
@@ -342,6 +421,11 @@ export class Game {
         p.targetAngle = a;
         p.moving = msg.m === 1 || msg.m === true;
         p.lastInputAt = now;
+        // 只有"真的在游"才算活跃，避免挂机玩家一直在线。
+        if (p.moving) {
+          p.lastActAt = now;
+          p.afkWarned = false;
+        }
       }
       return;
     }
@@ -350,7 +434,17 @@ export class Game {
       if (!p.alive) return;
       let a = Number(msg.a);
       if (!Number.isFinite(a)) a = p.targetAngle;
+      p.lastActAt = now;
+      p.afkWarned = false;
       this.tryDash(p, a, now);
+      return;
+    }
+
+    if (msg.t === 'skin') {
+      // 游戏中换肤：只改外观，校验过登录态才允许。
+      if (!p.ready) return;
+      p.skin = msg.s === 'human' ? 'human' : 'deepseek';
+      this.broadcastRoster();
       return;
     }
 
@@ -425,6 +519,8 @@ export class Game {
     }
     const before = p.name;
     p.name = name;
+    // 皮肤：只允许已知值，其余一律回落到默认皮肤。
+    p.skin = msg.skin === 'human' ? 'human' : 'deepseek';
     p.ready = true;
     this.send(p.ws, { t: 'r', pl: this.rosterList() });
     this.send(p.ws, this.foodMessage());
@@ -467,6 +563,7 @@ export class Game {
         c: p.color,
         l: p.level,
         a: p.alive ? 1 : 0,
+        s: p.skin === 'human' ? 'human' : 'deepseek',
       }));
   }
 
@@ -528,6 +625,22 @@ export class Game {
     for (const p of this.players.values()) {
       if (!p.ready && now - p.joinedAt > 18000) {
         this.failAuth(p, 'auth timeout');
+      }
+    }
+
+    // 挂机保护：长时间没有真的游动，先提醒再请下线。
+    for (const p of this.players.values()) {
+      if (!p.ready) continue;
+      const idle = now - (p.lastActAt || p.joinedAt || now);
+      if (idle >= AFK_KICK_MS) {
+        this.send(p.ws, { t: 'afk', kick: 1 });
+        try { p.ws.close(1008, 'afk'); } catch (_) { /* ignore */ }
+        this.removePlayer(p, 'afk');
+        continue;
+      }
+      if (idle >= AFK_WARN_MS && !p.afkWarned) {
+        p.afkWarned = true;
+        this.send(p.ws, { t: 'afk', left: Math.max(1, Math.round((AFK_KICK_MS - idle) / 1000)) });
       }
     }
     const dt = clamp((now - this.lastTick) / 1000, 0, 0.08) || CFG.tickMs / 1000;
@@ -852,10 +965,18 @@ export class Game {
         const rr = reach + f.r;
         if (dist2(p.x, p.y, f.x, f.y) < rr * rr) {
           f.active = false;
-          f.respawnAt = now + rand(8000, 18000);
-          p.lastBiteAt = now;
-          if (this.hasHumanNear(f.x, f.y, 1100)) {
-            this.events.push(['f', Math.round(f.x), Math.round(f.y), f.type, 0]);
+          if (f.cell != null && this.foodCells) { this.foodCells[f.type].delete(f.cell); f.cell = null; }
+          if (f.type === 2) {
+            // 白饭：直接加 0.3 级进度，不算普通食物。
+            f.respawnAt = now + rand(9000, 18000);
+            this.applyLevelBonus(p, CFG.riceBonus);
+            this.events.push(['rf', p.id, Math.round(f.x), Math.round(f.y)]);
+          } else {
+            f.respawnAt = now + rand(8000, 18000);
+            p.lastBiteAt = now;
+            if (this.hasHumanNear(f.x, f.y, 1100)) {
+              this.events.push(['f', Math.round(f.x), Math.round(f.y), f.type, 0]);
+            }
           }
         }
       }
@@ -1001,9 +1122,7 @@ export class Game {
     for (const f of this.foods) {
       if (f.active || now < f.respawnAt) continue;
       f.active = true;
-      f.x = rand(70, WORLD.w - 70);
-      f.y = rand(70, WORLD.h - 70);
-      f.phase = Math.random() * Math.PI * 2;
+      this.placeFood(f);
     }
   }
 

@@ -5,6 +5,7 @@ const $ = (id) => document.getElementById(id);
 const TAU = Math.PI * 2;
 const FISH_SRC = 'fish.svg';
 const BOSS_SRC = 'harness-fish.svg';
+const RICE_SRC = 'rice.png';
 const SERVER_BASE = 'https://bluefish.greenac.top';
 const WS_URL = 'wss://bluefish.greenac.top/ws';
 const BOSS_COLOR = '#ff6464';
@@ -12,7 +13,7 @@ const NAME_POOL = [
   '蓝莓气泡', '胖头小蓝', '深海咕噜', '蓝鳍一闪', '海盐团子',
   '小蓝鲸', '胖胖鱼', '蓝波波', '咕噜噜', '深海汤圆',
 ];
-const DEFAULT_WORLD = { w: 3000, h: 2200 };
+const DEFAULT_WORLD = { w: 3600, h: 2600 };
 
 const canvas = $('ocean');
 const ctx = canvas.getContext('2d', { alpha: false });
@@ -121,6 +122,10 @@ const S = {
   },
   death: { until: 0, duration: 3300, killer: '一条大鱼', boss: false, visible: false },
   modalOpen: false,
+  skin: 'deepseek',
+  skinUnlocked: false,
+  isAuthor: false,           // 当前用户是不是 UP主 本人
+  skins: new Map(),          // id -> 'human' | 'deepseek'（其他玩家的皮肤）
   ping: 0,
   pingSentAt: 0,
   pingSamples: [],
@@ -139,6 +144,8 @@ let spriteReady = false;
 let spriteBase = null;
 let bossSpriteReady = false;
 let bossSpriteBase = null;
+let riceImg = null;
+let riceReady = false;
 const tintCache = new Map();
 const bossTintCache = new Map();
 let cyanOrb = null;
@@ -164,6 +171,11 @@ function setupSprite() {
     cyanOrb = makeOrb('rgba(117, 241, 255, 1)', 'rgba(77, 166, 255, 0.5)');
     goldOrb = makeOrb('rgba(255, 233, 164, 1)', 'rgba(255, 166, 66, 0.55)');
   };
+
+  const rice = new Image();
+  rice.decoding = 'async';
+  rice.src = RICE_SRC;
+  rice.onload = () => { riceImg = rice; riceReady = true; };
 
   const bossImg = new Image();
   bossImg.decoding = 'async';
@@ -224,6 +236,472 @@ function randomName() {
 }
 
 /* ------------------------------------------------------------------ */
+/* 皮肤                                                                */
+/* ------------------------------------------------------------------ */
+
+const SKIN_FRAME_MS = 120;            // 一帧 120ms
+const SKIN_KEY = 'bluefish_skin';
+const SKIN_UNLOCK_KEY = 'bluefish_skin_unlocked';
+const HUMAN_AUTHOR_MID = '3493293134448747';
+const HUMAN_AUTHOR_NAME = '绿色的AC';
+
+const SKINS = [
+  {
+    id: 'deepseek',
+    name: 'DeepSeek 原版',
+    note: '初始皮肤 · 深海蓝色大肥鱼',
+    needsFollow: false,
+  },
+  {
+    id: 'human',
+    name: '鲸鱼娘',            // 普通玩家看到的名字
+    nameForAuthor: '拟人',     // UP主本人看到的名字
+    note: '会游泳的小人 · 连续播放动画',
+    needsFollow: true,
+    // 原图面朝左：朝右时整体左右镜像（渲染时统一处理）
+    // 只用游泳帧：冲刺也不换成奔跑造型，从头到尾都是这一组。
+    sets: {
+      swim: ['x/opt/swim_01.webp', 'x/opt/swim_02.webp', 'x/opt/swim_03.webp',
+        'x/opt/swim_04.webp', 'x/opt/swim_05.webp', 'x/opt/swim_06.webp'],
+    },
+  },
+];
+
+const SKINS_BY_ID = new Map(SKINS.map((s) => [s.id, s]));
+
+/* 拟人皮肤的图片缓存：{ swim: Image[] } */
+const skinImages = new Map();
+const skinLoading = new Map();
+
+function skinById(id) {
+  return SKINS_BY_ID.get(id) || SKINS[0];
+}
+
+/* 同一个皮肤两套叫法：UP主本人看到「拟人」，其他玩家看到「鲸鱼娘」。 */
+function skinDisplayName(skin) {
+  const s = skin || SKINS[0];
+  return S.isAuthor && s.nameForAuthor ? s.nameForAuthor : s.name;
+}
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`皮肤素材加载失败：${src}`));
+    img.src = src;
+  });
+}
+
+/* 只加载被选中的皮肤；拟人版共 14 帧，合计约 480KB。 */
+function ensureSkinImages(id) {
+  const skin = skinById(id);
+  if (!skin.sets) return Promise.resolve(null);
+  if (skinImages.has(id)) return Promise.resolve(skinImages.get(id));
+  if (skinLoading.has(id)) return skinLoading.get(id);
+  const job = Promise.all(Object.keys(skin.sets).map((set) => (
+    Promise.all(skin.sets[set].map(loadImage)).then((imgs) => [set, imgs])
+  ))).then((pairs) => {
+    const out = {};
+    for (const [set, imgs] of pairs) out[set] = imgs;
+    skinImages.set(id, out);
+    skinLoading.delete(id);
+    return out;
+  }).catch((err) => {
+    skinLoading.delete(id);
+    throw err;
+  });
+  skinLoading.set(id, job);
+  return job;
+}
+
+function skinFrameAt(images, base, elapsedMs) {
+  if (!images || !images.length) return null;
+  const speed = base || SKIN_FRAME_MS;
+  const idx = Math.floor(elapsedMs / speed) % images.length;
+  return images[idx];
+}
+
+function currentSkinId() {
+  return S.skin === 'human' ? 'human' : 'deepseek';
+}
+
+function applySkinClass() {
+  document.body.classList.toggle('skin-human', currentSkinId() === 'human');
+}
+
+async function equipSkin(id, opts = {}) {
+  const skin = skinById(id);
+  if (skin.needsFollow && !S.skinUnlocked) {
+    // 作者本人（昵称 + 头像都对得上）直接开放，不做关注检测。
+    if (await isAuthorAccount()) {
+      await unlockHumanSkin({ silent: true });
+    } else {
+      openFollowModal('auto');
+      return false;
+    }
+  }
+  S.skin = skin.id;
+  localStorage.setItem(SKIN_KEY, skin.id);
+  applySkinClass();
+  syncSkinToServer();
+  saveSkinStateCloud();
+  renderSkinList();
+  if (skin.sets) {
+    ensureSkinImages(skin.id).catch(() => {
+      showToast('皮肤素材加载失败，已切回原版', true);
+      S.skin = 'deepseek';
+      localStorage.setItem(SKIN_KEY, 'deepseek');
+      applySkinClass();
+      syncSkinToServer();
+      renderSkinList();
+    });
+  }
+  if (opts.toast !== false) {
+    showToast(skin.id === 'human' ? `已换上${skinDisplayName(skin)}皮肤` : '已换回 DeepSeek 原版', false);
+  }
+  return true;
+}
+
+/* 换肤后立刻同步给服务器，这样别人也能看到你的新皮肤。 */
+function syncSkinToServer() {
+  if (S.connected && S.ws && S.ws.readyState === 1) {
+    send({ t: 'skin', s: currentSkinId() });
+  }
+}
+
+function loadSkinStateLocal() {
+  try {
+    S.skin = localStorage.getItem(SKIN_KEY) === 'human' ? 'human' : 'deepseek';
+    S.skinUnlocked = localStorage.getItem(SKIN_UNLOCK_KEY) === '1';
+  } catch (_) {
+    S.skin = 'deepseek';
+    S.skinUnlocked = false;
+  }
+  applySkinClass();
+}
+
+/* 云端记住「已解锁 + 当前皮肤」，换设备也不用重新关注。 */
+async function loadSkinStateCloud() {
+  if (!window.toy || typeof toy.getCloudStorage !== 'function') return;
+  try {
+    const ok = typeof toy.isSupport === 'function' ? await toy.isSupport('getCloudStorage') : true;
+    if (!ok) return;
+    const data = await toy.getCloudStorage(['skinState']);
+    const raw = data && data.skinState;
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.unlocked === true) {
+      S.skinUnlocked = true;
+      try { localStorage.setItem(SKIN_UNLOCK_KEY, '1'); } catch (_) { /* ignore */ }
+    }
+    if (parsed && parsed.skin === 'human' && S.skinUnlocked && S.skin !== 'human') {
+      S.skin = 'human';
+      localStorage.setItem(SKIN_KEY, 'human');
+      applySkinClass();
+      ensureSkinImages('human').catch(() => {});
+    }
+  } catch (_) { /* 云端读不到就用本地状态 */ }
+}
+
+function saveSkinStateCloud() {
+  if (!window.toy || typeof toy.setCloudStorage !== 'function') return;
+  try {
+    toy.setCloudStorage({
+      skinState: JSON.stringify({ unlocked: S.skinUnlocked === true, skin: currentSkinId() }),
+    }).catch(() => {});
+  } catch (_) { /* ignore */ }
+}
+
+/* ---------------- 作者本人识别 ---------------- */
+
+let authorProfileCache = null;
+let authorProfileTried = false;
+
+function normalizeNick(value) {
+  return String(value || '').replace(/\s+/g, '').toLowerCase();
+}
+
+async function fetchAuthorProfile() {
+  if (authorProfileTried) return authorProfileCache;
+  authorProfileTried = true;
+  if (!window.toy || typeof toy.getAuthorProfile !== 'function') return null;
+  try {
+    if (typeof toy.isSupport === 'function') {
+      const ok = await toy.isSupport('getAuthorProfile');
+      if (!ok) return null;
+    }
+    const res = await toy.getAuthorProfile();
+    if (res && res.status === 'ok' && res.data) authorProfileCache = res.data;
+  } catch (_) { /* 查不到就当不是作者 */ }
+  return authorProfileCache;
+}
+
+async function currentProfileLoose() {
+  if (S.toyProfile && S.toyProfile.nickname) return S.toyProfile;
+  if (!window.toy || typeof toy.getUserProfile !== 'function') return null;
+  try {
+    const p = await toy.getUserProfile();
+    if (p && p.nickname) {
+      S.toyProfile = p;
+      return p;
+    }
+  } catch (_) { /* ignore */ }
+  return null;
+}
+
+/*
+ * 判断当前用户是不是 UP主本人。
+ * SDK 不返回 UID/MID，只能用「昵称一致 + 头像一致」来认：
+ * 昵称必须等于作者昵称；作者头像拿得到时还要求头像完全相同。
+ * 这只用于给作者本人免检测，不作为鉴权边界。
+ */
+async function isAuthorAccount(profile) {
+  const author = await fetchAuthorProfile();
+  if (!author || !author.nickname) return false;
+  const me = profile || await currentProfileLoose();
+  if (!me || !me.nickname) return false;
+  if (normalizeNick(me.nickname) !== normalizeNick(author.nickname)) return false;
+  if (author.avatar && me.avatar) return String(author.avatar) === String(me.avatar);
+  return true;
+}
+
+/* 只算一次，结果缓存到 S.isAuthor；面板/标题都读这个值。 */
+async function refreshAuthorStatus(force) {
+  if (S.authorChecked && !force) return S.isAuthor;
+  const ok = await isAuthorAccount();
+  S.isAuthor = ok;
+  S.authorChecked = true;
+  return ok;
+}
+
+async function checkFollowState() {
+  if (!window.toy || typeof toy.getAuthorRelation !== 'function') return 'unsupported';
+  try {
+    if (typeof toy.isSupport === 'function') {
+      const ok = await toy.isSupport('getAuthorRelation');
+      if (!ok) return 'unsupported';
+    }
+    const res = await toy.getAuthorRelation();
+    if (!res || res.status !== 'ok' || !res.data) return 'unavailable';
+    return res.data.isFollowing ? 'following' : 'not-following';
+  } catch (_) {
+    return 'unavailable';
+  }
+}
+
+async function unlockHumanSkin(opts = {}) {
+  S.skinUnlocked = true;
+  try { localStorage.setItem(SKIN_UNLOCK_KEY, '1'); } catch (_) { /* ignore */ }
+  saveSkinStateCloud();
+  await equipSkin('human', { toast: false });
+  renderSkinList();
+}
+
+function openFollowModal(stage) {
+  $('followTitle').textContent = `${skinDisplayName(skinById('human'))}皮肤`;
+  $('followModal').classList.remove('hide');
+  if (stage === 'auto') { runFollowCheck(); return; }
+  updateFollowModal(stage || 'checking');
+}
+
+function updateFollowModal(stage) {
+  const stateEl = $('followState');
+  const textEl = $('followText');
+  const hintEl = $('followHint');
+  const goBtn = $('followGo');
+  const reBtn = $('followRecheck');
+
+  if (stage === 'checking') {
+    stateEl.textContent = '正在检测…';
+    stateEl.className = 'follow-state checking';
+    textEl.textContent = `正在检查你是否关注了 UP主@${HUMAN_AUTHOR_NAME}`;
+    hintEl.textContent = '检测只需一秒。';
+    goBtn.disabled = true;
+    reBtn.disabled = true;
+    return;
+  }
+  if (stage === 'not-following') {
+    stateEl.textContent = '未关注';
+    stateEl.className = 'follow-state bad';
+    textEl.textContent = `检测到您未关注UP主@${HUMAN_AUTHOR_NAME}`;
+    hintEl.textContent = '关注后点「重新检测」，通过后会永久解锁，之后换皮肤不再检测。';
+    goBtn.disabled = false;
+    reBtn.disabled = false;
+    return;
+  }
+  if (stage === 'following') {
+    stateEl.textContent = '已关注';
+    stateEl.className = 'follow-state good';
+    textEl.textContent = `已关注 UP主@${HUMAN_AUTHOR_NAME}，拟人版皮肤已解锁`;
+    hintEl.textContent = '以后两个皮肤可以随意切换，不再检测。';
+    goBtn.disabled = true;
+    reBtn.disabled = true;
+    return;
+  }
+  if (stage === 'unsupported') {
+    stateEl.textContent = '无法检测';
+    stateEl.className = 'follow-state bad';
+    textEl.textContent = '当前环境不支持关注检测，请从 B站 App 或 B站 网页版打开本 Toy';
+    hintEl.textContent = '外部浏览器无法读取关注状态。';
+    goBtn.disabled = false;
+    reBtn.disabled = true;
+    return;
+  }
+  if (stage === 'author') {
+    stateEl.textContent = '作者本人';
+    stateEl.className = 'follow-state good';
+    textEl.textContent = `已识别为 UP主@${HUMAN_AUTHOR_NAME} 本人，直接开放`;
+    hintEl.textContent = '作者不需要关注自己，拟人版已解锁。';
+    goBtn.disabled = true;
+    reBtn.disabled = true;
+    return;
+  }
+  // unavailable
+  stateEl.textContent = '没查成';
+  stateEl.className = 'follow-state checking';
+  textEl.textContent = '暂时查不到关注状态，请稍后再试';
+  hintEl.textContent = '网络或登录态异常时会出现这种情况。';
+  goBtn.disabled = false;
+  reBtn.disabled = false;
+}
+
+async function runFollowCheck() {
+  updateFollowModal('checking');
+  // 作者本人：不查关注，直接开放。
+  if (await isAuthorAccount()) {
+    await unlockHumanSkin({ silent: true });
+    updateFollowModal('author');
+    return true;
+  }
+  const state = await checkFollowState();
+  if (state === 'following') {
+    await unlockHumanSkin();
+    updateFollowModal('following');
+    return true;
+  }
+  if (state === 'not-following') updateFollowModal('not-following');
+  else if (state === 'unsupported') updateFollowModal('unsupported');
+  else updateFollowModal('unavailable');
+  return false;
+}
+
+function openAuthorSpace() {
+  const url = `https://space.bilibili.com/${HUMAN_AUTHOR_MID}`;
+  if (window.toy && typeof toy.navigate === 'function') {
+    Promise.resolve()
+      .then(() => toy.navigate({ type: 'space', id: HUMAN_AUTHOR_MID }))
+      .catch(() => { try { window.open(url, '_blank'); } catch (_) { /* ignore */ } });
+    return;
+  }
+  try { window.open(url, '_blank'); } catch (_) { /* ignore */ }
+}
+
+/* ---------------- 皮肤面板 ---------------- */
+
+/*
+ * 点「更换」：作者本人直接开放（不弹窗、不检测），其他人才走关注检测。
+ */
+async function requestHumanSkin() {
+  if (S.skinUnlocked) {
+    await equipSkin('human');
+    return;
+  }
+  if (await isAuthorAccount()) {
+    await unlockHumanSkin({ silent: true });
+    showToast(`已识别为 UP主@${HUMAN_AUTHOR_NAME} 本人，直接开放`, false);
+    return;
+  }
+  openFollowModal('auto');
+}
+
+let skinPreviewTimer = 0;
+
+function renderSkinList() {
+  const list = $('skinList');
+  if (!list) return;
+  list.innerHTML = '';
+  for (const skin of SKINS) {
+    const equipped = currentSkinId() === skin.id;
+    const locked = skin.needsFollow && !S.skinUnlocked;
+
+    const card = document.createElement('div');
+    card.className = `skin-item${equipped ? ' equipped' : ''}`;
+
+    const stage = document.createElement('div');
+    stage.className = 'skin-stage';
+    const img = document.createElement('img');
+    img.alt = skinDisplayName(skin);
+    img.className = 'skin-preview';
+    if (skin.sets) {
+      img.dataset.frames = JSON.stringify(skin.sets.swim);
+      img.src = skin.sets.swim[0];
+    } else {
+      img.src = 'fish.svg';
+    }
+    stage.appendChild(img);
+    card.appendChild(stage);
+
+    const meta = document.createElement('div');
+    meta.className = 'skin-meta';
+    meta.innerHTML = `<b>${esc(skinDisplayName(skin))}</b><span>${esc(skin.note)}</span>`;
+    card.appendChild(meta);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'skin-btn';
+    if (equipped) {
+      btn.textContent = '使用中';
+      btn.disabled = true;
+    } else if (locked) {
+      btn.textContent = '更换';
+      btn.addEventListener('click', () => requestHumanSkin());
+    } else {
+      btn.textContent = '更换';
+      btn.addEventListener('click', () => equipSkin(skin.id));
+    }
+    card.appendChild(btn);
+    list.appendChild(card);
+  }
+  startSkinPreview();
+}
+
+/* 面板里的预览也按 120ms 一帧循环，和游戏内一致。 */
+function startSkinPreview() {
+  clearInterval(skinPreviewTimer);
+  const imgs = [...document.querySelectorAll('#skinList .skin-preview[data-frames]')];
+  if (!imgs.length) return;
+  let tick = 0;
+  skinPreviewTimer = setInterval(() => {
+    tick++;
+    for (const img of imgs) {
+      let frames;
+      try { frames = JSON.parse(img.dataset.frames); } catch (_) { continue; }
+      if (!frames || !frames.length) continue;
+      img.src = frames[tick % frames.length];
+    }
+  }, SKIN_FRAME_MS);
+}
+
+async function openSkinModal() {
+  // 先确认是不是 UP主 本人，再渲染（决定「拟人」还是「鲸鱼娘」）。
+  await refreshAuthorStatus();
+  renderSkinList();
+  $('skinModal').classList.remove('hide');
+  ensureSkinImages('human').catch(() => {});
+}
+
+function closeSkinModal() {
+  $('skinModal').classList.add('hide');
+  clearInterval(skinPreviewTimer);
+}
+
+function closeFollowModal() {
+  $('followModal').classList.add('hide');
+}
+
+
+/* ------------------------------------------------------------------ */
 /* 尺寸 / 场景                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -237,6 +715,7 @@ function resize() {
   canvas.style.height = `${S.h}px`;
   ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
   ctx.imageSmoothingEnabled = true;
+  invalidatePanelRects();
   if (S.mode === 'menu') initDemoFish();
   initScreenSpecks();
   clampCamera();
@@ -399,7 +878,7 @@ function tryFlushHello(name) {
   if (!ws || ws.readyState !== 1) return false;
   if (!S.ticket) return false;
   if (S.helloSentOn === ws) return true;
-  send({ t: 'hello', name, level: S.toyResumeLevel || 1, ticket: S.ticket });
+  send({ t: 'hello', name, level: S.toyResumeLevel || 1, ticket: S.ticket, skin: currentSkinId() });
   S.sentLevel = S.toyResumeLevel || 1;
   S.helloSentOn = ws;
   return true;
@@ -500,6 +979,18 @@ function onMessage(msg) {
     if (S.pingSamples.length > 6) S.pingSamples.shift();
     S.ping = Math.min(...S.pingSamples);
     paintPing();
+  } else if (msg.t === 'afk') {
+    if (msg.kick) {
+      S.manualClose = true;
+      S.blocked = false;
+      try { S.ws?.close(); } catch (_) { /* ignore */ }
+      leaveGame();
+      setMenuStatus('长时间没有游动，已自动退出深海', 'bad');
+      showToast('挂机太久，已退出', true);
+    } else {
+      const left = Number(msg.left) || 0;
+      showToast(`长时间没有游动，${left} 秒后会自动退出`, true);
+    }
   } else if (msg.t === 'full') {
     S.blocked = true;
     S.manualClose = true;
@@ -514,6 +1005,7 @@ function onWelcome(msg) {
   S.serverOffset = (msg.now || Date.now()) - Date.now();
   S.players.clear();
   S.roster.clear();
+  S.skins.clear();
   S.foods.clear();
   S.bosses.clear();
   S.effects = [];
@@ -551,6 +1043,7 @@ function onWelcome(msg) {
 function enterGame() {
   const first = S.mode !== 'game';
   S.mode = 'game';
+  invalidatePanelRects();
   // 进入对局前再确认一次沉浸模式（手势上下文里更容易生效）。
   container.tries = 0;
   ensureImmersive();
@@ -585,6 +1078,7 @@ function enterGame() {
 function leaveGame() {
   queueLastLevelSave(S.pred.level);
   S.manualClose = true;
+  invalidatePanelRects();
   S.blocked = false;
   if (S.reconnectTimer) {
     clearTimeout(S.reconnectTimer);
@@ -636,7 +1130,9 @@ function applyRoster(msg) {
       color: e.c || '#4d6bfe',
       level: e.l || 1,
       alive: !!e.a,
+      skin: e.s === 'human' ? 'human' : 'deepseek',
     });
+    S.skins.set(e.id, e.s === 'human' ? 'human' : 'deepseek');
     S.nameCache.set(e.id, e.n || '一条鱼');
     const p = S.players.get(e.id);
     if (p) {
@@ -821,6 +1317,14 @@ function handleEvents(evs) {
       if (inView(x, y, 220)) {
         spawnFoodBurst(x, y, kind);
         if (S.pred.init && dist(x, y, S.pred.x, S.pred.y) < 700) playEat();
+      }
+    } else if (type === 'rf') {
+      // 白饭：+0.3 级
+      const x = ev[2], y = ev[3];
+      if (inView(x, y, 260)) spawnFoodBurst(x, y, 1);
+      if (ev[1] === S.selfId) {
+        showToast('白饭 · 等级 +0.2', true);
+        playEat();
       }
     } else if (type === 'k') {
       const bossKill = ev[1] === -1 || ev[6] === 1;
@@ -1544,6 +2048,53 @@ function drawFood() {
   for (const f of S.foods.values()) {
     if (f.x < view.x0 || f.x > view.x1 || f.y < view.y0 || f.y > view.y1) continue;
     const pulse = 0.86 + 0.14 * Math.sin(S.time * 2.1 + f.phase);
+    if (f.type === 2) {
+      // 稀有食物：白饭（+0.2 级，最高一档）
+      const s = (f.r * 3.9) * pulse;
+      const wob = Math.sin(S.time * 1.6 + f.phase) * 0.08;
+      const gl = ctx.createRadialGradient(f.x, f.y, f.r * 0.35, f.x, f.y, s * 1.05);
+      gl.addColorStop(0, 'rgba(255, 252, 236, 0.30)');
+      gl.addColorStop(0.5, 'rgba(255, 238, 196, 0.14)');
+      gl.addColorStop(1, 'rgba(255, 214, 140, 0)');
+      ctx.fillStyle = gl;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, s * 1.05, 0, TAU);
+      ctx.fill();
+      if (riceReady && riceImg) {
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate(wob);
+        ctx.globalAlpha = 0.99;
+        ctx.drawImage(riceImg, -s / 2, -s / 2, s, s);
+        ctx.restore();
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.fillStyle = 'rgba(255, 250, 238, 0.95)';
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.r * 0.8, 0, TAU);
+        ctx.fill();
+      }
+      // 双层光环 + 绕行光点，比珍珠更亮一档
+      ctx.strokeStyle = 'rgba(255, 246, 214, 0.72)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, s * 0.62 + Math.sin(S.time * 2.4 + f.phase) * 2, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 224, 150, 0.34)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, s * 0.78 + Math.sin(S.time * 1.9 + f.phase) * 3, 0, TAU);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 252, 236, 0.9)';
+      for (let k = 0; k < 4; k++) {
+        const ang = S.time * 0.9 + f.phase + (k * Math.PI) / 2;
+        const rr = s * 0.55;
+        ctx.beginPath();
+        ctx.arc(f.x + Math.cos(ang) * rr, f.y + Math.sin(ang) * rr, 1.5, 0, TAU);
+        ctx.fill();
+      }
+      continue;
+    }
     if (f.type === 1) {
       const s = 54 * pulse;
       ctx.globalAlpha = 0.92;
@@ -1702,13 +2253,23 @@ function drawOneFish(p) {
 
   const wagAmp = 0.06 + Math.min(0.38, speed / 700);
   const wag = Math.sin(p.wag) * wagAmp;
-  drawFishSprite(sprite, x, y, angle, p.size, wag, alpha, {
-    glow: isSelf || dashing || p.level >= 7,
-    color: p.color,
-    dash: dashing,
-    rot: p.visRot,
-    mirror: p.visMirror,
-  });
+
+  const skinId = isSelf ? currentSkinId() : (S.skins.get(p.id) || 'deepseek');
+  // 只有真的在游动时才逐帧播放；静止时停在一帧上，不切换造型。
+  const moving = isSelf
+    ? (S.input.moving || speed > 18)
+    : (p.moving !== false && speed > 18);
+  const humanDrawn = skinId === 'human'
+    && drawHumanSkin(p, x, y, alpha, { dash: dashing, rot: p.visRot, mirror: p.visMirror, moving });
+  if (!humanDrawn) {
+    drawFishSprite(sprite, x, y, angle, p.size, wag, alpha, {
+      glow: isSelf || dashing || p.level >= 7,
+      color: p.color,
+      dash: dashing,
+      rot: p.visRot,
+      mirror: p.visMirror,
+    });
+  }
 
   // 无敌闪烁
   if (p.invuln && p.alive) {
@@ -1722,9 +2283,41 @@ function drawOneFish(p) {
   }
 }
 
+/*
+ * 拟人版皮肤：按 120ms 一帧循环播放。
+ * 素材原图面朝左；朝右时用 scale(-1,1) 整体镜像（和原版鱼同一套朝向规则）。
+ * 冲刺时切「跑」的那组帧，普通游动切「游」的那组帧。
+ */
+function drawHumanSkin(p, x, y, alpha, opts = {}) {
+  const images = skinImages.get('human');
+  if (!images || !images.swim) {
+    ensureSkinImages('human').catch(() => {});
+    return false;
+  }
+  const set = images.swim;   // 冲刺不换造型，始终用同一组游泳帧
+  const elapsed = S.time * 1000 + (p.id || 0) * 90;
+  // 静止时固定第一帧，不播放动画。
+  const frame = opts.moving ? skinFrameAt(set, SKIN_FRAME_MS, elapsed) : set[0];
+  if (!frame) return false;
+
+  // 拟人版比原版鱼画得稍大一点，视觉上更有存在感。
+  const w = p.size * 3.55;
+  const h = w * (frame.height / frame.width);
+  const bob = opts.moving ? Math.sin(S.time * 2.6 + (p.id || 0)) * p.size * 0.05 : 0;
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(opts.rot || 0);
+  if (opts.mirror) ctx.scale(-1, 1);
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(frame, -w / 2, -h / 2 + bob, w, h);
+  ctx.restore();
+  ctx.globalAlpha = 1;
+  return true;
+}
+
 function drawFishSprite(sprite, x, y, angle, size, wag, alpha, opts = {}) {
-  if (!sprite) return;
-  const w = size * 2.85;
+  if (!sprite) return;  const w = size * 2.85;
   const h = w;
   const split = -0.205 * w;
 
@@ -1970,6 +2563,75 @@ function inView(x, y, pad = 0) {
 /* HUD                                                                 */
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* 面板避让：鱼游到面板下面时，面板自动半透明                        */
+/* ------------------------------------------------------------------ */
+
+const FADE_PANELS = ['hud', 'board', 'miniWrap', 'feed'];
+const panelFade = {
+  rects: null,
+  rectsAt: 0,
+  lastAt: 0,
+  faded: new Set(),
+};
+
+function panelRects() {
+  // 面板有入场动画/尺寸变化，缓存只留 700ms，避免用旧位置判定。
+  if (panelFade.rects && performance.now() - panelFade.rectsAt < 700) return panelFade.rects;
+  const out = [];
+  for (const id of FADE_PANELS) {
+    const el = $(id);
+    if (!el || el.classList.contains('hide')) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) continue;
+    out.push({ el, r });
+  }
+  panelFade.rects = out;
+  panelFade.rectsAt = performance.now();
+  return out;
+}
+
+function invalidatePanelRects() {
+  panelFade.rects = null;
+  panelFade.rectsAt = 0;
+}
+
+/* 圆（鱼）与矩形（面板）是否相交 */
+function circleHitsRect(cx, cy, rad, r) {
+  const nx = clamp(cx, r.left, r.right);
+  const ny = clamp(cy, r.top, r.bottom);
+  return Math.hypot(cx - nx, cy - ny) <= rad;
+}
+
+function updatePanelFade(now) {
+  if (S.mode !== 'game') {
+    if (panelFade.faded.size) {
+      for (const el of panelFade.faded) el.classList.remove('faded');
+      panelFade.faded.clear();
+    }
+    invalidatePanelRects();
+    return;
+  }
+  if (now - panelFade.lastAt < 70) return;
+  panelFade.lastAt = now;
+
+  const x = S.pred.init ? S.pred.x : S.cam.x;
+  const y = S.pred.init ? S.pred.y : S.cam.y;
+  const sx = (x - S.cam.x) * S.cam.zoom + S.w / 2 + S.cam.sx;
+  const sy = (y - S.cam.y) * S.cam.zoom + S.h / 2 + S.cam.sy;
+  const rad = Math.max(16, (S.pred.size || 20) * S.cam.zoom * 1.7);
+
+  const hit = new Set();
+  for (const item of panelRects()) {
+    if (circleHitsRect(sx, sy, rad, item.r)) hit.add(item.el);
+  }
+  for (const el of panelFade.faded) {
+    if (!hit.has(el)) el.classList.remove('faded');
+  }
+  for (const el of hit) el.classList.add('faded');
+  panelFade.faded = hit;
+}
+
 function updateUI(dt) {
   S.uiTimer += dt;
   S.boardTimer += dt;
@@ -2180,8 +2842,8 @@ function showDeath(killer, boss, respawnMs) {
   S.death.visible = true;
   $('deathKiller').textContent = killer;
   $('deathDetail').textContent = boss
-    ? '巨型鱼会锁定猎物，直到吃掉一条鱼才离开。1-3 级不掉级，4-9 级掉 1 级，10 级掉 2 级。'
-    : '1-3 级不掉级，4-9 级掉 1 级，10 级掉 2 级。躲开等级比你高的鱼。';
+    ? '巨型鱼会锁定猎物，直到吃掉一条鱼才离开。1-3 级不掉级，4-9 级掉 1 级，10 级及以上掉 2 级。'
+    : '1-3 级不掉级，4-9 级掉 1 级，10 级及以上掉 2 级。躲开等级比你高的鱼。';
   $('death').classList.remove('hide');
   $('respawnNum').textContent = Math.max(0, Math.round(duration / 1000));
   $('respawnBar').style.transform = 'scaleX(1)';
@@ -2704,6 +3366,21 @@ function setupUI() {
     if (e.target === $('helpModal')) hideHelp();
   });
 
+  // 皮肤面板
+  $('skinBtn').addEventListener('click', openSkinModal);
+  $('skinClose').addEventListener('click', closeSkinModal);
+  $('skinModal').addEventListener('click', (e) => {
+    if (e.target === $('skinModal')) closeSkinModal();
+  });
+
+  // 关注检测窗口
+  $('followClose').addEventListener('click', closeFollowModal);
+  $('followModal').addEventListener('click', (e) => {
+    if (e.target === $('followModal')) closeFollowModal();
+  });
+  $('followGo').addEventListener('click', openAuthorSpace);
+  $('followRecheck').addEventListener('click', () => { runFollowCheck(); });
+
   $('soundBtn').addEventListener('click', toggleSound);
 
   $('exitBtn').addEventListener('click', leaveGame);
@@ -2739,6 +3416,7 @@ function loop(now) {
   update(dt);
   render();
   updateUI(dt);
+  updatePanelFade(now);
   requestAnimationFrame(loop);
 }
 
@@ -2752,6 +3430,9 @@ function boot() {
   const touchable = navigator.maxTouchPoints > 0;
   const mobileUA = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS|Windows Phone/i.test(navigator.userAgent);
   S.isMobile = mobileUA || (touchable && innerWidth <= 820);
+  loadSkinStateLocal();
+  // 后台确认一次「是不是作者本人」，用于皮肤名称显示。
+  refreshAuthorStatus().catch(() => {});
   resize();
   setupSprite();
   setupInput();
@@ -2767,6 +3448,15 @@ function boot() {
   setMenuStatus('点击进入，和玩家一起下潜', '');
   checkHealth();
   setInterval(checkHealth, 15000);
+  // 云端记住解锁状态与当前皮肤；换设备也能直接切换。
+  loadSkinStateCloud();
+  if (currentSkinId() === 'human') {
+    ensureSkinImages('human').catch(() => {
+      S.skin = 'deepseek';
+      localStorage.setItem(SKIN_KEY, 'deepseek');
+      applySkinClass();
+    });
+  }
   requestAnimationFrame((t) => {
     S.lastFrame = t;
     loop(t);

@@ -1490,3 +1490,166 @@ body.toy-mode #menuStatus { margin-top: 2px; }
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------------- 皮肤 ---------------- */
+
+.skin-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(8, 32, 55, 0.55);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: transform 0.2s, border-color 0.2s, background 0.2s;
+}
+
+.skin-entry:hover {
+  transform: translateY(-1px);
+  border-color: rgba(126, 184, 255, 0.42);
+  background: rgba(14, 45, 76, 0.7);
+}
+
+.skin-entry b { font-size: 13px; font-weight: 700; }
+.skin-entry i { font-style: normal; color: var(--muted); font-size: 11px; }
+
+.skin-entry-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #9fe4ff, var(--blue));
+  box-shadow: 0 0 10px rgba(95, 229, 255, 0.55);
+}
+
+.skin-card { width: min(620px, 100%); }
+.skin-sub { margin: -10px 0 20px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+
+.skin-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.skin-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(6, 24, 42, 0.6);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.skin-item.equipped {
+  border-color: rgba(95, 229, 255, 0.5);
+  box-shadow: 0 0 0 1px rgba(95, 229, 255, 0.22), 0 14px 36px rgba(3, 18, 34, 0.6);
+}
+
+.skin-stage {
+  position: relative;
+  height: 132px;
+  border-radius: 14px;
+  background: radial-gradient(circle at 50% 60%, rgba(24, 74, 120, 0.5), rgba(3, 14, 26, 0.8));
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.skin-preview {
+  max-width: 88%;
+  max-height: 88%;
+  object-fit: contain;
+  filter: drop-shadow(0 10px 20px rgba(0, 10, 24, 0.6));
+}
+
+.skin-meta { display: flex; flex-direction: column; gap: 4px; }
+.skin-meta b { font-size: 14px; color: var(--ink); }
+.skin-meta span { font-size: 11px; color: var(--muted); line-height: 1.5; }
+
+.skin-btn {
+  height: 36px;
+  border: 1px solid rgba(159, 185, 255, 0.38);
+  border-radius: 11px;
+  background: linear-gradient(180deg, #607dfd, #3e56e4);
+  color: #fff;
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: filter 0.2s, transform 0.2s;
+}
+
+.skin-btn:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
+.skin-btn:disabled { cursor: default; filter: grayscale(0.3) brightness(0.8); }
+
+/* 关注检测窗口 */
+
+.follow-card { width: min(560px, 100%); }
+
+.follow-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.follow-state {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.follow-state.checking { color: #9fd8ff; border-color: rgba(126, 184, 255, 0.35); }
+.follow-state.good { color: #8affc7; border-color: rgba(138, 255, 199, 0.4); background: rgba(20, 70, 52, 0.4); }
+.follow-state.bad { color: #ffc0a8; border-color: rgba(255, 168, 130, 0.4); background: rgba(74, 32, 24, 0.45); }
+
+.mini-btn {
+  height: 28px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(10, 34, 58, 0.7);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.mini-btn:hover:not(:disabled) { border-color: rgba(126, 184, 255, 0.45); }
+.mini-btn:disabled { opacity: 0.45; cursor: default; }
+
+.follow-text { margin: 0 0 10px; font-size: 15px; line-height: 1.7; color: var(--ink); }
+.follow-hint { margin: 0 0 20px; font-size: 12px; line-height: 1.7; color: var(--muted); }
+.follow-actions { display: flex; gap: 10px; }
+.follow-actions .start-btn { width: 100%; }
+
+@media (max-width: 820px) {
+  .skin-list { grid-template-columns: 1fr; }
+  .skin-stage { height: 116px; }
+}
+
+/* ---------------- 面板避让：鱼游到面板下面时自动半透明 ---------------- */
+
+#hud, #board, #miniWrap, #feed {
+  transition: opacity 0.16s ease;
+}
+
+#hud.faded, #board.faded, #miniWrap.faded, #feed.faded {
+  opacity: 0.26;
+}
